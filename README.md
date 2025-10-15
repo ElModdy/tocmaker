@@ -1,13 +1,23 @@
 # tocmaker
 
-`tocmaker` is a tool for importing and exporting pdf bookmark
-with a custom format.
+`tocmaker` is a tool for importing and exporting pdf bookmarks with a custom format, as well as performing other PDF management tasks.
 
+## Requirements
 
-## Requirments
+`tocmaker` utilizes the following command-line tools:
+- [PDFtk](https://www.pdflabs.com/tools/pdftk-server/)
+- [pdfinfo](https://www.xpdfreader.com/pdfinfo-man.html)
+- [pdfjam](https://github.com/rrthomas/pdfjam)
 
-`tocmaker` utilizes [PDFtk](https://www.pdflabs.com/tools/pdftk-server/) to export and import pdf bookmarks.
-They must be installed before running `tocmaker`.
+They must be installed and available in your system's `PATH` before running `tocmaker`.
+
+## Installation
+
+You can install `tocmaker` using `pip`:
+
+```shell
+$ pip install .
+```
 
 ## Custom format
 
@@ -23,28 +33,55 @@ This is a simple example of a bookmark file.
 41 Chapter 3
 ```
 
-## Example
+## Usage
 
-### Export bookmarks
+`tocmaker` is a command-line tool with several subcommands.
 
-This will export the pdf bookmark into a file:
+### `create`
+
+Create a new pdf by adding the given bookmarks.
 
 ```shell
-$ tocmaker export input.pdf -b bookmark.txt
+$ tocmaker create input.pdf -o out.pdf -b bookmark.txt
 ```
 
-### Override bookmarks
+### `override`
 
-This will override the bookmarks of the pdf file:
+Override the bookmarks of the given pdf file.
 
 ```shell
 $ tocmaker override input.pdf -b bookmark.txt
 ```
 
-### Add bookmarks
+### `export`
 
-This will add the bookmarks into a separate file:
+Export the bookmarks of the given pdf into a file.
 
 ```shell
-$ tocmaker create input.pdf -b bookmark.txt -o out.pdf
+$ tocmaker export input.pdf -b bookmark.txt
+```
+
+### `wrap`
+
+Wrap the bookmarks with the given string.
+
+```shell
+$ tocmaker wrap input.pdf -o out.pdf -w "My Document"
+```
+
+### `get-date`
+
+Extracts and prints the creation or modification date from a PDF.
+
+```shell
+$ tocmaker get-date input.pdf
+```
+
+### `resize`
+
+Resizes a PDF to A4 or fits it to A4 while preserving aspect ratio.
+
+```shell
+$ tocmaker resize a4 file1.pdf file2.pdf
+$ tocmaker resize fit file1.pdf
 ```

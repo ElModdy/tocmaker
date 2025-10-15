@@ -4,13 +4,26 @@ import os
 import sys
 import re
 import argparse
+import subprocess
+import tempfile
+import shutil
 
 pattern = re.compile(r'\s*(\d+)\s+(.*?)\s*$')
 
-tmp_file = '/tmp/info.txt'
-
-cmd_dump = 'pdftk "{}" dump_data_utf8 output "{}"'
-cmd_update = 'pdftk "{}" update_info "{}" output "{}"'
+def check_dependencies():
+    """Checks if dependencies are installed."""
+    dependencies = {
+        'pdftk': ['pdftk', '--version'],
+        'pdfinfo': ['pdfinfo', '-v'],
+        'pdfjam': ['pdfjam', '--version']
+    }
+    for dep, cmd in dependencies.items():
+        try:
+            # We redirect stderr to PIPE because pdfinfo -v prints to stderr
+            subprocess.run(cmd, check=True, capture_output=True)
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            print(f"Error: {dep} is not installed. Please install it to use this script.", file=sys.stderr)
+            sys.exit(1)
 
 bm_block="""BookmarkBegin
 BookmarkTitle: {}
@@ -83,94 +96,190 @@ def default(args):
     bk_file = args.bk_file
     in_file = args.in_file
     mode = args.mode
-    out_file = args.in_file+'_temp' if mode == 'override' else args.out_file
+    out_file = args.in_file + '_temp' if mode == 'override' else args.out_file
 
-    os.system(cmd_dump.format(in_file,tmp_file))
-    other,toc_bk = bk_to_toc(tmp_file)
+    with tempfile.NamedTemporaryFile(mode='w+', delete=False) as tmp:
+        tmp_file = tmp.name
+        subprocess.run(['pdftk', in_file, 'dump_data_utf8', 'output', tmp_file])
+        other, toc_bk = bk_to_toc(tmp_file)
 
-    toc = mine_to_toc(bk_file)
+        toc = mine_to_toc(bk_file)
 
-    if mode != 'override':
-        toc += toc_bk
+        if mode != 'override':
+            toc += toc_bk
 
-    #toc.sort(key=lambda x: x['level'])
-    #toc.sort(key=lambda x: x['page'])
+        out = toc_to_bk(toc)
 
-    # Seems like overriding everything is a bad idea
-    out = toc_to_bk(toc) # +other
+        tmp.seek(0)
+        tmp.write(out)
+        tmp.truncate()
 
-    with open(tmp_file, "w") as afile:
-        afile.write(out)
-
-    os.system(cmd_update.format(in_file,tmp_file,out_file))
+        subprocess.run(['pdftk', in_file, 'update_info_utf8', tmp_file, 'output', out_file])
 
     if mode == 'override':
-        os.system('mv {} {}'.format(out_file,in_file))
+        shutil.move(out_file, in_file)
+
 
 def export_bk(args):
     bk_file = args.bk_file
     in_file = args.in_file
 
-    os.system(cmd_dump.format(in_file,tmp_file))
-    other, toc = bk_to_toc(tmp_file)
+    with tempfile.NamedTemporaryFile(mode='w+', delete=False) as tmp:
+        tmp_file = tmp.name
+        subprocess.run(['pdftk', in_file, 'dump_data_utf8', 'output', tmp_file])
+        other, toc = bk_to_toc(tmp_file)
 
-    out=toc_to_mine(toc)
+    out = toc_to_mine(toc)
 
     with open(bk_file, "w") as afile:
         afile.write(out)
+
 
 def wrap_pdf(args):
     in_file = args.in_file
     wrap_str = args.wrap_str
     out_file = args.out_file
 
-    os.system(cmd_dump.format(in_file,tmp_file))
-    other,toc = bk_to_toc(tmp_file)
+    with tempfile.NamedTemporaryFile(mode='w+', delete=False) as tmp:
+        tmp_file = tmp.name
+        subprocess.run(['pdftk', in_file, 'dump_data_utf8', 'output', tmp_file])
+        other, toc = bk_to_toc(tmp_file)
 
-    for i in range(len(toc)):
-        toc[i]['level'] += 1
+        for i in range(len(toc)):
+            toc[i]['level'] += 1
 
-    #toc.sort(key=lambda x: x['level'])
-    #toc.sort(key=lambda x: x['page'])
-
-    toc.insert(0,{
-        'page':1,
-        'level':1,
-        'title': wrap_str
+        toc.insert(0, {
+            'page': 1,
+            'level': 1,
+            'title': wrap_str
         })
 
-    out = toc_to_bk(toc)
+        out = toc_to_bk(toc)
 
-    with open(tmp_file, "w") as afile:
-        afile.write(out)
+        tmp.seek(0)
+        tmp.write(out)
+        tmp.truncate()
 
-    os.system(cmd_update.format(in_file,tmp_file,out_file))
+        subprocess.run(['pdftk', in_file, 'update_info_utf8', tmp_file, 'output', out_file])
 
 
-if __name__ == "__main__":
+def get_date(args):
+    """Extracts and prints the creation or modification date from a PDF."""
+    try:
+        pdfinfo_result = subprocess.run(['pdfinfo', args.in_file], check=True, capture_output=True, text=True)
+        pdf_info = pdfinfo_result.stdout
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        print(f"Error running pdfinfo on {args.in_file}", file=sys.stderr)
+        sys.exit(1)
+
+    date_raw = ''
+    # Try to find CreationDate first
+    for line in pdf_info.splitlines():
+        if line.startswith('CreationDate:'):
+            date_raw = line.split(':', 1)[1].strip()
+            break
+
+    # If not found, try ModDate
+    if not date_raw:
+        for line in pdf_info.splitlines():
+            if line.startswith('ModDate:'):
+                date_raw = line.split(':', 1)[1].strip()
+                break
+
+    if date_raw:
+        try:
+            # Use 'date' command to parse and format, mimicking the original script
+            date_result = subprocess.run(['date', '-d', date_raw, '+%Y-%m-%d'], check=True, capture_output=True, text=True)
+            print(date_result.stdout.strip())
+            sys.exit(0)
+        except (subprocess.CalledProcessError, FileNotFoundError):
+             # If `date` command fails, exit with error
+             sys.exit(1)
+    else:
+        # If no date is found, exit with error
+        sys.exit(1)
+
+
+def resize_pdf(args):
+    """Resizes a PDF to A4 or fits it to A4 while preserving aspect ratio."""
+    for in_file in args.in_files:
+        if args.type == 'a4':
+            subprocess.run(['pdfjam', '--outfile', in_file, '--no-landscape', '--paper', 'a4paper', in_file])
+        else: # fit
+            try:
+                pdfinfo_result = subprocess.run(['pdfinfo', in_file], check=True, capture_output=True, text=True)
+                pdf_info = pdfinfo_result.stdout
+            except (subprocess.CalledProcessError, FileNotFoundError):
+                print(f"Error running pdfinfo on {in_file}", file=sys.stderr)
+                continue
+
+            w, h = 0, 0
+            for line in pdf_info.splitlines():
+                if line.startswith('Page size:'):
+                    parts = line.split()
+                    w, h = float(parts[2]), float(parts[4])
+                    break
+
+            if w > 0 and h > 0:
+                if w > h:
+                    w_out = 297
+                    h_out = (h / w) * w_out
+                else:
+                    h_out = 297
+                    w_out = (w / h) * h_out
+
+                papersize = f"{{{w_out}mm,{h_out}mm}}"
+                subprocess.run(['pdfjam', '--outfile', in_file, '--papersize', papersize, in_file])
+
+
+def main():
+    check_dependencies()
     parser = argparse.ArgumentParser(description="""
     This script helps you modify pdf bookmarks.
     See help for more details.
     """)
 
-    parser.add_argument('mode', choices=['create', 'override', 'export', 'wrap'], help="""
-    'create' - Create a new pdf by adding the given bookmarks
-    'override' - Override the given pdf with the given bookmarks
-    'export' - Export the bookmarks of the given pdf
-    'wrap' - Wrap the bookmarks with the given string
-    """)
-    parser.add_argument('in_file', help='Name of the file to be processed')
-    parser.add_argument('-o','--out_file', help='Name of the output file')
-    parser.add_argument('-b','--bk_file', help='Name of the bookmarks file')
-    parser.add_argument('-w','--wrap_str', help='Header string')
+    subparsers = parser.add_subparsers(dest='mode', required=True, help='sub-command help')
+
+    # Create parser for the "create" command
+    parser_create = subparsers.add_parser('create', help="Create a new pdf by adding the given bookmarks")
+    parser_create.add_argument('in_file', help='Name of the file to be processed')
+    parser_create.add_argument('-o','--out_file', help='Name of the output file', required=True)
+    parser_create.add_argument('-b','--bk_file', help='Name of the bookmarks file', required=True)
+    parser_create.set_defaults(func=default)
+
+    # Create parser for the "override" command
+    parser_override = subparsers.add_parser('override', help="Override the given pdf with the given bookmarks")
+    parser_override.add_argument('in_file', help='Name of the file to be processed')
+    parser_override.add_argument('-b','--bk_file', help='Name of the bookmarks file', required=True)
+    parser_override.set_defaults(func=default)
+
+    # Create parser for the "export" command
+    parser_export = subparsers.add_parser('export', help="Export the bookmarks of the given pdf")
+    parser_export.add_argument('in_file', help='Name of the file to be processed')
+    parser_export.add_argument('-b','--bk_file', help='Name of the bookmarks file', required=True)
+    parser_export.set_defaults(func=export_bk)
+
+    # Create parser for the "wrap" command
+    parser_wrap = subparsers.add_parser('wrap', help="Wrap the bookmarks with the given string")
+    parser_wrap.add_argument('in_file', help='Name of the file to be processed')
+    parser_wrap.add_argument('-o','--out_file', help='Name of the output file', required=True)
+    parser_wrap.add_argument('-w','--wrap_str', help='Header string', required=True)
+    parser_wrap.set_defaults(func=wrap_pdf)
+
+    # Create parser for the "get-date" command
+    parser_get_date = subparsers.add_parser('get-date', help="Extracts and prints the creation or modification date from a PDF.")
+    parser_get_date.add_argument('in_file', help='Name of the file to be processed')
+    parser_get_date.set_defaults(func=get_date)
+
+    # Create parser for the "resize" command
+    parser_resize = subparsers.add_parser('resize', help="Resizes a PDF to A4 or fits it to A4 while preserving aspect ratio.")
+    parser_resize.add_argument('type', choices=['a4', 'fit'], help="The type of resizing to perform.")
+    parser_resize.add_argument('in_files', nargs='+', help='Name of the file(s) to be processed')
+    parser_resize.set_defaults(func=resize_pdf)
 
     args = parser.parse_args()
+    args.func(args)
 
-    modes={
-        'create': default,
-        'override': default,
-        'export': export_bk,
-        'wrap': wrap_pdf,
-    }
-
-    modes[args.mode](args)
+if __name__ == "__main__":
+    main()
